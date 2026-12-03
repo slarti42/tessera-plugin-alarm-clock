@@ -48,7 +48,19 @@
     "greet_night": "Wekker",
     "sleep_hm_short": "nog {h} u {m}",
     "sleep_m_short": "nog {m} min",
-    "until_time": "tot {time}"
+    "until_time": "tot {time}",
+    "remote_choose": "Kies een scherm in de instellingen",
+    "remote_choose_short": "Instellen",
+    "remote_wait": "Wacht op het andere scherm",
+    "remote_wait_short": "Wacht",
+    "set_tone": "Geluid",
+    "set_volume": "Wekkervolume",
+    "tone_beeps": "Piepjes",
+    "tone_chime": "Klokjes",
+    "tone_wood": "Marimba",
+    "tone_gentle": "Zacht",
+    "tone_birds": "Vogels",
+    "tone_own": "Eigen geluid"
   },
   "app": {
     "name": "Wekker",
@@ -66,6 +78,21 @@
     "setting_sound": "Wekkergeluid",
     "setting_sound_hint": "Afgaan op de eigen speaker van het scherm.",
     "setting_test": "Wekker testen",
-    "setting_test_hint": "Laat het scherm nu afgaan, zoals een wekker doet."
+    "setting_test_hint": "Laat het scherm nu afgaan, zoals een wekker doet.",
+    "tile_remote_name": "Wekker van een ander scherm",
+    "tile_remote_example": "Wekker van Jette: 07:00",
+    "opt_time_1": "Tijd wekker 1",
+    "opt_on_1": "Wekker 1 aan",
+    "opt_days_1": "Dagen wekker 1",
+    "opt_time_2": "Tijd wekker 2",
+    "opt_on_2": "Wekker 2 aan",
+    "opt_days_2": "Dagen wekker 2",
+    "opt_ringing": "Wekker gaat af",
+    "opt_next": "Volgende wekker",
+    "opt_stop": "Wekker stoppen",
+    "setting_tone": "Wekkergeluid",
+    "setting_tone_hint": "Eigen geluid: sounds/own.wav in de map van de plugin bij het bouwen.",
+    "setting_volume": "Wekkervolume",
+    "setting_volume_hint": "Hoe hard hij afgaat; nooit zachter dan het scherm. 0: het volume van het scherm zelf."
   }
 }

@@ -48,7 +48,19 @@
     "greet_night": "Alarm",
     "sleep_hm_short": "{h} h {m} left",
     "sleep_m_short": "{m} min left",
-    "until_time": "until {time}"
+    "until_time": "until {time}",
+    "remote_choose": "Choose a screen in the settings",
+    "remote_choose_short": "Set up",
+    "remote_wait": "Waiting for the other screen",
+    "remote_wait_short": "Waiting",
+    "set_tone": "Tone",
+    "set_volume": "Alarm volume",
+    "tone_beeps": "Beeps",
+    "tone_chime": "Chime",
+    "tone_wood": "Marimba",
+    "tone_gentle": "Gentle",
+    "tone_birds": "Birds",
+    "tone_own": "Own sound"
   },
   "app": {
     "name": "Alarm clock",
@@ -66,6 +78,21 @@
     "setting_sound": "Alarm sound",
     "setting_sound_hint": "Ring on the screen's own speaker.",
     "setting_test": "Test the alarm",
-    "setting_test_hint": "Makes the screen ring now, as an alarm does."
+    "setting_test_hint": "Makes the screen ring now, as an alarm does.",
+    "tile_remote_name": "Alarm of another screen",
+    "tile_remote_example": "Jette's alarm: 07:00",
+    "opt_time_1": "Alarm 1 time",
+    "opt_on_1": "Alarm 1 on",
+    "opt_days_1": "Alarm 1 days",
+    "opt_time_2": "Alarm 2 time",
+    "opt_on_2": "Alarm 2 on",
+    "opt_days_2": "Alarm 2 days",
+    "opt_ringing": "Alarm ringing",
+    "opt_next": "Next alarm",
+    "opt_stop": "Stop alarm",
+    "setting_tone": "Alarm tone",
+    "setting_tone_hint": "Own sound: sounds/own.wav in the plugin's folder at the build.",
+    "setting_volume": "Alarm volume",
+    "setting_volume_hint": "How loud it rings; never quieter than the screen. 0: the screen's own volume."
   }
 }

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0 - 2026-12-04
+- A new tile, **Alarm of another screen**: the night clock of another screen with this plugin (Fill from a device),
+  whose card sets that screen's alarms through Home Assistant. A tap while that screen rings stops it.
+- The card: drag the sun round the ring to set the time (steps of five minutes; the arrows stay for fine-tuning), the
+  ring runs from now to the alarm instead of a fixed eight hours, and a tap on the chosen pill turns its alarm on or off.
+- The colon between the hours and the minutes is two dots, so it shows in every font (it was a box on some screens).
+- The pills no longer run into each other on a narrow screen: the name steps down to its number.
+- Five alarm tones (Beeps, Chime, Marimba, Gentle, Birds) and your own `sounds/own.wav`, chosen with **Alarm tone**;
+  **Alarm volume** rings louder than the screen and puts its volume back after.
+- The large night clock takes the clock's own large digits.
+- Needs Tessera 0.4.111 or later (plugin API 0.29).
+
 ## 0.3.0 - 2026-11-14
 - The tile is a night clock: the time in a ring that fills in towards the alarm's sun, how long there is left to
   sleep, purple at night and amber in the last hour. It can take a whole page.

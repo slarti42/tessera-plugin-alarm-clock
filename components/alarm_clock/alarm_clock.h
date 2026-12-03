@@ -7,6 +7,7 @@
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/components/datetime/time_entity.h"
 #include "esphome/components/number/number.h"
+#include "esphome/components/select/select.h"
 #include "esphome/components/switch/switch.h"
 #include "esphome/components/text/text.h"
 #include "esphome/components/text_sensor/text_sensor.h"
@@ -19,11 +20,35 @@ constexpr int ALARMS = 2;
 // The days of an alarm as bits: 1 Monday, 2 Tuesday, ... 64 Sunday. 0: it rings once and turns itself off.
 constexpr uint8_t EVERY_DAY = 127, WEEKDAYS = 31, WEEKEND = 96;
 
+// Two alarms as the glass shows and sets them: this screen's own (the plugin), or another screen's, through its entities
+// in Home Assistant (the tile "Alarm of another screen"). The tile and the card draw either.
+class Alarms {
+ public:
+  virtual ~Alarms() = default;
+  virtual bool known() const { return true; }   // false until another screen's alarms have come
+  virtual int hour(int alarm) const = 0;
+  virtual int minute(int alarm) const = 0;
+  virtual bool enabled(int alarm) const = 0;
+  virtual uint8_t days(int alarm) const = 0;
+  virtual void set_time(int alarm, int hour, int minute) = 0;
+  virtual void set_enabled(int alarm, bool on) = 0;
+  virtual void set_days(int alarm, uint8_t days) = 0;
+  // What goes on now. ring_alarm(): the alarm that rings or is snoozed, -1 for a test or when it is not known.
+  virtual bool ringing() const = 0;
+  virtual bool snoozed() const { return false; }
+  virtual int ring_alarm() const { return -1; }
+  virtual uint32_t snooze_until() const { return 0; }
+  virtual void stop() = 0;
+  // When an alarm goes off next (0 when it is off or the clock is not set), and the next of all (a snooze counts).
+  uint32_t next_of(int alarm, uint32_t now) const;
+  virtual uint32_t next_alarm(uint32_t now) const;
+};
+
 // The plugin: it holds no alarm itself. Each alarm is ESPHome entities of plugin.yaml (a time, a switch, a text of days,
 // a binary sensor that is on while it rings), kept on the screen and shown in Home Assistant, so the card on the glass
 // and an automation set the same thing. The plugin watches the screen's clock, rings, and draws the tile, the card and
 // the popup. What a speaker of Home Assistant plays is Home Assistant's to decide, from the ringing sensors.
-class AlarmClock : public Component, public tessera::Plugin {
+class AlarmClock : public Component, public tessera::Plugin, public Alarms {
  public:
   void setup() override;
   float get_setup_priority() const override { return setup_priority::DATA; }
@@ -34,8 +59,12 @@ class AlarmClock : public Component, public tessera::Plugin {
   // The part parts/sound.yaml, on a screen with a speaker: an alarm rings on it.
   void loop() override { sounds_.loop(); }
   void set_speaker(speaker::Speaker *s) { sounds_.set_speaker(s); }
-  void set_sound(tessera::Sound s) { sound_ = s; }
+  void set_tone(int index, tessera::Sound s) {
+    if (index >= 0 && index < TONES) tones_[index] = s;
+  }
   void set_sound_on(switch_::Switch *s) { sound_on_ = s; }
+  void set_tone_select(select::Select *s) { tone_select_ = s; }
+  void set_volume(number::Number *n) { volume_ = n; }
 #endif
 
   void set_ringing(binary_sensor::BinarySensor *s) { ringing_sensor_ = s; }
@@ -53,24 +82,26 @@ class AlarmClock : public Component, public tessera::Plugin {
   }
 
   // An alarm as its entities say it is now, and a change from the glass.
-  int hour(int alarm) const { return time_[alarm]->hour; }
-  int minute(int alarm) const { return time_[alarm]->minute; }
-  bool enabled(int alarm) const { return enabled_[alarm]->state; }
-  uint8_t days(int alarm) const;
-  void set_time(int alarm, int hour, int minute);
-  void set_enabled(int alarm, bool on);
-  void set_days(int alarm, uint8_t days);
+  int hour(int alarm) const override { return time_[alarm]->hour; }
+  int minute(int alarm) const override { return time_[alarm]->minute; }
+  bool enabled(int alarm) const override { return enabled_[alarm]->state; }
+  uint8_t days(int alarm) const override;
+  void set_time(int alarm, int hour, int minute) override;
+  void set_enabled(int alarm, bool on) override;
+  void set_days(int alarm, uint8_t days) override;
 
-  // What goes on now. ring_alarm(): the alarm that rings or is snoozed, -1 for a test.
-  bool ringing() const { return ringing_; }
-  bool snoozed() const { return !ringing_ && snooze_until_ != 0; }
-  int ring_alarm() const { return ring_alarm_; }
-  uint32_t snooze_until() const { return snooze_until_; }
+  bool ringing() const override { return ringing_; }
+  bool snoozed() const override { return !ringing_ && snooze_until_ != 0; }
+  int ring_alarm() const override { return ring_alarm_; }
+  uint32_t snooze_until() const override { return snooze_until_; }
   bool snooze_on() const { return snooze_switch_ != nullptr && snooze_switch_->state; }
   int snooze_minutes() const { return minutes_(snooze_minutes_, 5); }
-  // When an alarm goes off next (0 when it is off or the clock is not set), and the next of all (a snooze counts).
-  uint32_t next_of(int alarm, uint32_t now) const;
-  uint32_t next_alarm(uint32_t now) const;
+
+  // The entities of another screen's alarms that a tile "Alarm of another screen" was given, kept by the tile's index in
+  // the layout so its card can set them. ids: in the order of REMOTE_OPTIONS (alarm_clock.cpp).
+  static constexpr int REMOTE_TILES = 4, REMOTE_IDS = 9;
+  void keep_remote(int tile, const std::string ids[REMOTE_IDS]);
+  const tessera::Text *remote_ids(int tile) const;
   // Words for the glass: an alarm's days ("Mon–Fri", "Weekend", "Once"), and when it rings ("Rings in 9 h 30 min").
   std::string days_words(uint8_t days) const;
   std::string until_words(uint32_t at, uint32_t now) const;
@@ -81,7 +112,7 @@ class AlarmClock : public Component, public tessera::Plugin {
   bool twelve_hours() const;
 
   // Stop the alarm that rings or is snoozed; snooze the one that rings; ring now (a test, a key of Home Assistant).
-  void stop();
+  void stop() override;
   void snooze() { snooze_(true); }
   void ring_now();
   // The popup went by itself (its close key, a tap beside it, an alert).
@@ -114,10 +145,21 @@ class AlarmClock : public Component, public tessera::Plugin {
   uint32_t checked_minute_ = 0;  // the minute of the clock the alarms were last looked at
   uint32_t looked_ = 0;          // the second the next alarm was last worked out
   uint32_t next_told_ = 1;       // the next alarm Home Assistant was told (1: nothing yet)
+  struct Remote {
+    int tile = -1;
+    tessera::Text ids[REMOTE_IDS];
+  };
+  Remote remotes_[REMOTE_TILES];
 #ifdef USE_SPEAKER
-  tessera::Sound sound_;
+  static constexpr int TONES = 6;
+  const tessera::Sound &tone_() const;
+  void loud_(bool on);
+  tessera::Sound tones_[TONES];
   tessera::SoundPlayer sounds_;
   switch_::Switch *sound_on_{};
+  select::Select *tone_select_{};
+  number::Number *volume_{};
+  bool raised_ = false;
 #endif
 };
 

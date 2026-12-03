@@ -1,7 +1,7 @@
 # Wekker
 
-> Nieuw en nog niet op een echt scherm geprobeerd. Vraagt Tessera's dev-branch (plugin-API 0.25) tot de volgende
-> release.
+> Nieuw. Vraagt Tessera 0.4.111 of later (plugin-API 0.29). Versie 0.4.0 heeft nog niet op een echt scherm gedraaid:
+> zie Goed om te weten.
 
 Een nachtklok en twee wekkers voor een Tessera-scherm, die je op het scherm zelf instelt: geen telefoon en geen Home
 Assistant nodig om een wektijd te veranderen. De tegel is een klok in een ring die in de twaalf uur voor de wekker
@@ -10,7 +10,8 @@ nacht naar het amber van de ochtend. Gaat een wekker af, dan komt er een zon op 
 **Stop**, en een scherm met een speaker laat geluid horen.
 
 Elke wekker is ook een entiteit van het scherm in Home Assistant: een automatisering kan een wekker instellen en iets
-doen als hij afgaat, met elke speaker en elk geluid dat je wilt.
+doen als hij afgaat, met elke speaker en elk geluid dat je wilt. En een ander scherm kan de wekkers van dit scherm
+tonen en instellen, met de tegel **Wekker van een ander scherm**.
 
 ![De plugin op de 10-inch, de 4-inch en de CYD](store.png)
 
@@ -32,10 +33,18 @@ doen als hij afgaat, met elke speaker en elk geluid dat je wilt.
   ring is leeg en de tekst zegt wanneer hij afgaat. Van 1x1 (de ring naast de tekst, waar nodig korter) tot 2x2, of een
   hele pagina naast het bed. Een tik opent de kaart.
 - **De kaart.** Bovenaan de twee wekkers als pillen, elk met zijn tijd; de gekozen wekker licht op. Daaronder de tijd
-  van de gekozen wekker in een ring van de dag: middernacht bovenaan, de zon op de wektijd, de acht uur ervoor in
-  paars. Pijltjes boven en onder de uren en minuten stellen de tijd in (de minuten gaan per vijf). Dan de dagen als
-  ronde toetsen, maandag eerst, amber als ze gekozen zijn, en een schakelaar die zegt wanneer hij afgaat: "Gaat af over
-  9 u 30 min", of een dag en een tijd. Elke tik wordt meteen bewaard: er is niets om op te slaan.
+  van de gekozen wekker in een ring van de dag: middernacht bovenaan, een stipje voor nu, de zon op de wektijd, en de
+  tijd van nu tot dan in paars. **Sleep de zon** over de ring om de tijd grof in te stellen (per vijf minuten); de
+  pijltjes boven en onder de uren en minuten stellen hem precies in. Een tik op de pil die al gekozen is zet die wekker
+  aan of uit. Dan de dagen als ronde toetsen, maandag eerst, amber als ze gekozen zijn, en een schakelaar die zegt
+  wanneer hij afgaat: "Gaat af over 9 u 30 min", of een dag en een tijd. Elke verandering wordt meteen bewaard: er is
+  niets om op te slaan.
+- **Wekker van een ander scherm (tegel).** De nachtklok van een ander scherm met deze plugin, voor een scherm in een
+  andere kamer: zet de tegel in Indeling, open zijn instellingen en kies dat scherm bij **Fill from a device** (Vul in
+  vanuit een apparaat). Een tik opent dezelfde kaart, en elke verandering gaat via Home Assistant naar dat scherm. Op
+  dit scherm gaat niets af; terwijl dat scherm afgaat, stopt een tik op de tegel hem. (Elke optie kan ook met de hand:
+  de entiteiten *Alarm 1 time*, *Alarm 1*, *Alarm 1 days* van dat scherm, hetzelfde voor wekker 2, *Alarm ringing*,
+  *Next alarm* en *Stop alarm*.)
 - **Geen dagen gekozen**: de wekker gaat één keer af, op zijn eerstvolgende tijd, en zet zichzelf uit.
 - **Als een wekker afgaat** gaat het scherm aan, ook vanuit stand-by en 's nachts: een zon komt op boven de rand van
   de popup en ademt, met "Goedemorgen" (of middag, avond) en de tijd. **Stop** beëindigt hem. De sluimertoets (een maan
@@ -45,6 +54,8 @@ doen als hij afgaat, met elke speaker en elk geluid dat je wilt.
   sluimert geeft het op een uur nadat hij voor het eerst afging.
 
 ![De nachtklok, de kaart en de popup op de Guition 4-inch](renders/guition-4inch.png)
+
+![De kaart, de zon slepen, de tegel van een ander scherm en de hele pagina op een staand 4,3-inch scherm](renders/guition-4.3inch-portrait.png)
 
 ## Instellingen
 
@@ -56,13 +67,29 @@ details van de plugin, **Settings**. Dezelfde waarden zijn entiteiten van het sc
 - **Sluimertijd**: 1 tot 30 minuten, standaard 5.
 - **Stopt vanzelf na**: 1 tot 60 minuten, standaard 10.
 - **Wekkergeluid**: afgaan op de eigen speaker van het scherm (hieronder).
+- **Geluid** (Alarm tone): Piepjes, Klokjes, Marimba, Zacht, Vogels, of je eigen geluid (hieronder). Op het scherm
+  speelt een geluid één keer als je het kiest.
+- **Wekkervolume**: hoe hard hij afgaat, 0 tot 100 % op de volumeschaal van het scherm, standaard 70 %. Nooit zachter
+  dan het scherm al staat; 0 gaat af op het volume van het scherm zelf. Als de wekker stopt komt het volume van het
+  scherm terug.
 - **Wekker testen**: laat het scherm nu afgaan.
 
 ## Geluid
 
 Op een scherm met een speaker, van het bord zelf (de Guition P4-panelen bijvoorbeeld) of van een andere plugin, staat
-het onderdeel **Afgaan op de speaker van het scherm** standaard aan: vier korte piepjes per seconde, op het volume van
-het scherm, tot de wekker stopt. Op de Guition 4-inch maakt de plugin
+het onderdeel **Afgaan op de speaker van het scherm** standaard aan: het gekozen geluid steeds opnieuw, op het
+wekkervolume, tot de wekker stopt. Er komen vijf geluiden mee, allemaal gemaakt door `tools/make_sounds.py` in deze
+repository (niets gedownload).
+
+**Je eigen geluid.** Zet een WAV-bestand met de naam `own.wav` (16 bit, mono, liefst 16 kHz, hooguit zo'n 12 seconden,
+met aan het eind de pauze die je wilt voor hij opnieuw speelt) in de map `components/alarm_clock/sounds/` van de plugin,
+bouw het scherm en kies **Eigen geluid**. Dat werkt met een kopie van de plugin in de map `tessera-plugins/alarm_clock/`
+van Home Assistant (via de netwerkshare); een installatie via de link haalt de bestanden van GitHub en heeft geen
+`own.wav`. Zonder het bestand speelt Eigen geluid de piepjes. Elk willekeurig geluidsbestand zonder te bouwen: zet
+**Wekkergeluid** uit en speel het af met een automatisering op de eigen mediaspeler van het scherm (een Guition
+P4-paneel heeft er een) of een andere, zie hieronder.
+
+Op de Guition 4-inch maakt de plugin
 [Guition-speaker](https://github.com/woldhek/tessera-plugin-guition-speaker) van zijn speakeruitgang de speaker van
 het scherm. Een scherm zonder speaker toont de popup zonder geluid.
 
@@ -132,7 +159,8 @@ actions:
 - De wekkers staan op het scherm en gaan af zonder Home Assistant, zolang het scherm zijn klok heeft. Home Assistant
   zet die klok na een start: een scherm dat start terwijl Home Assistant weg is, laat niets afgaan tot het terug is.
 - Een wekker gaat af in de minuut van zijn tijd. Een scherm dat precies in die minuut herstart, mist hem.
-- Elk scherm heeft zijn eigen twee wekkers.
+- Elk scherm heeft zijn eigen twee wekkers; een ander scherm toont en stelt ze in met de tegel Wekker van een ander scherm.
 - Een plugin kan de kaart niet op slot zetten: iedereen bij het scherm kan een wekker veranderen.
-- Gecontroleerd met `check.py` van de plugins-repository en een compile tegen de headers van Tessera's dev,
-  en getekend op een kleine testopstelling, niet op Tessera's preview-bench. Nog niet op een echt scherm gedraaid.
+- 0.3.0 draaide op echte schermen. 0.4.0 is gecontroleerd met `check.py` van de plugins-repository en een compile
+  tegen de headers van Tessera's dev, en getekend op een kleine testopstelling, niet op Tessera's preview-bench; het
+  slepen over de ring, de geluiden en de tegel van een ander scherm hebben nog niet op een echt scherm gedraaid.

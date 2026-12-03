@@ -1,7 +1,7 @@
 # The alarm on the screen's own speaker (ts_speaker, the feature speaker): the app builds this part only on a screen
 # that has one, from its board or another plugin. It hands the speaker to the component of plugin.yaml (ESPHome merges
-# the two), with a switch that turns the sound off, kept on the screen and shown in Home Assistant, on the screen's
-# settings page and in the editor.
+# the two), with a switch that turns the sound off, the tone it rings with and how loud it rings, each kept on the screen
+# and shown in Home Assistant, on the screen's settings page and in the editor.
 switch:
   - platform: template
     id: alarm_clock_sound_on
@@ -11,6 +11,37 @@ switch:
     restore_mode: RESTORE_DEFAULT_ON
     entity_category: config
 
+# The options in the order of TONES in components/alarm_clock/__init__.py. "Own sound" is sounds/own.wav in the
+# plugin's folder at the build; without it, it rings Beeps.
+select:
+  - platform: template
+    id: alarm_clock_tone
+    name: "Alarm tone"
+    icon: mdi:music-note
+    optimistic: true
+    restore_value: true
+    initial_option: "Beeps"
+    options: ["Beeps", "Chime", "Marimba", "Gentle", "Birds", "Own sound"]
+    entity_category: config
+
+# How loud it rings, 0 to 100 % on the screen's own volume scale: never quieter than the screen stands.
+number:
+  - platform: template
+    id: alarm_clock_volume
+    name: "Alarm volume"
+    icon: mdi:volume-vibrate
+    optimistic: true
+    restore_value: true
+    initial_value: 70
+    min_value: 0
+    max_value: 100
+    step: 5
+    unit_of_measurement: "%"
+    mode: slider
+    entity_category: config
+
 alarm_clock:
   speaker: ts_speaker
   sound_on: alarm_clock_sound_on
+  tone: alarm_clock_tone
+  volume: alarm_clock_volume

@@ -3,9 +3,10 @@
 # an entity of the screen too, so Home Assistant can read and set it, and act when it rings (any speaker, any sound).
 # Every name, label and hint below is a key into translations/<language>.json, part "app".
 id: alarm_clock
-version: 0.3.0
-# 0.25: the night clock can take a whole page (sizes: full). Tessera's dev branch until its next release.
-api: "0.25"
+version: 0.4.0
+# 0.29: the alarm rings louder than the screen (tessera::audio::raise_volume) and the clock's digits fonts; 0.26: the
+# tile of another screen's alarm (entity options that say what they are for, Fill from a device).
+api: "0.29"
 icon: alarm
 maintainer: woldhek
 license: MIT
@@ -15,7 +16,11 @@ attributes: [ai-developed]
 requires:
   esphome: 2026.9.0
 boards: any
-flash_kb: 28
+flash_kb: 36
+
+# The tile of another screen's alarm sets that screen's entities.
+permissions:
+  home_assistant_actions: [time.set_value, switch.turn_on, switch.turn_off, text.set_value, button.press]
 
 tiles:
   # A night clock: the time now in a ring that fills in the twelve hours before the next alarm, with how long there is
@@ -27,12 +32,32 @@ tiles:
     memory: 2200
     example: tile_example
 
+  # The night clock of another screen with this plugin: Fill from a device picks that screen, and its card sets that
+  # screen's alarms through Home Assistant. Nothing rings here; a tap while that screen rings stops it.
+  - id: remote
+    name: tile_remote_name
+    icon: alarm
+    sizes: { min: 1x1, max: 2x2, full: true }
+    memory: 2600
+    example: tile_remote_example
+    from_device: true
+    options:
+      - { id: time_1, kind: entity, domains: [time], matches: [alarm_1_time], label: opt_time_1 }
+      - { id: on_1, kind: entity, domains: [switch], matches: [alarm_1], label: opt_on_1 }
+      - { id: days_1, kind: entity, domains: [text], matches: [alarm_1_days], label: opt_days_1 }
+      - { id: time_2, kind: entity, domains: [time], matches: [alarm_2_time], label: opt_time_2 }
+      - { id: on_2, kind: entity, domains: [switch], matches: [alarm_2], label: opt_on_2 }
+      - { id: days_2, kind: entity, domains: [text], matches: [alarm_2_days], label: opt_days_2 }
+      - { id: ringing, kind: entity, domains: [binary_sensor], matches: [alarm_ringing], label: opt_ringing }
+      - { id: next, kind: entity, domains: [sensor], matches: [next_alarm], label: opt_next }
+      - { id: stop, kind: entity, domains: [button], matches: [stop_alarm], label: opt_stop }
+
 cards:
   - { id: alarm, name: card_name }
 
 # The alarm's own sound, on a screen with a speaker (from its board or another plugin): on by default.
 parts:
-  - { id: sound, file: parts/sound.yaml, label: part_sound, hint: part_sound_hint, features: [speaker], flash_kb: 36, default: true }
+  - { id: sound, file: parts/sound.yaml, label: part_sound, hint: part_sound_hint, features: [speaker], flash_kb: 400, default: true }
 
 # The settings of plugin.yaml, also on the screen's own settings page (each entity's name written as an id).
 settings:
@@ -41,4 +66,6 @@ settings:
   - { key: alarm_ring_minutes, label: setting_ring_minutes, hint: setting_ring_minutes_hint }
   # Only on a screen with a speaker (the part sound): elsewhere the editor shows it unavailable.
   - { key: alarm_sound, label: setting_sound, hint: setting_sound_hint }
+  - { key: alarm_tone, label: setting_tone, hint: setting_tone_hint }
+  - { key: alarm_volume, label: setting_volume, hint: setting_volume_hint }
   - { key: ring_alarm, label: setting_test, hint: setting_test_hint }

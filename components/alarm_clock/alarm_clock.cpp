@@ -4,7 +4,9 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <string>
+#include <vector>
 
 namespace esphome::alarm_clock {
 
@@ -77,6 +79,29 @@ static std::string iso_utc(uint32_t epoch) {
   return text;
 }
 
+// The other way: seconds since 1970 of "2026-11-16T06:00:00+00:00" (any offset, or Z; Howard Hinnant's
+// days_from_civil). 0 for anything else.
+static uint32_t parse_iso(const char *t) {
+  int y, mo, d, h, mi, se;
+  if (t == nullptr || sscanf(t, "%4d-%2d-%2dT%2d:%2d:%2d", &y, &mo, &d, &h, &mi, &se) != 6) return 0;
+  const char *zone = t + 19;
+  while (*zone == '.' || std::isdigit(static_cast<unsigned char>(*zone))) ++zone;
+  int offset = 0;
+  if (*zone == '+' || *zone == '-') {
+    int oh = 0, om = 0;
+    if (sscanf(zone + 1, "%2d:%2d", &oh, &om) < 1) return 0;
+    offset = (oh * 60 + om) * 60 * (*zone == '-' ? -1 : 1);
+  }
+  y -= mo <= 2;
+  const long era = (y >= 0 ? y : y - 399) / 400;
+  const unsigned yoe = static_cast<unsigned>(y - era * 400);
+  const unsigned doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+  const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  const long days = era * 146097 + static_cast<long>(doe) - 719468;
+  const long long at = static_cast<long long>(days) * 86400 + h * 3600 + mi * 60 + se - offset;
+  return at > 0 ? static_cast<uint32_t>(at) : 0;
+}
+
 // ---- Drawing helpers ----
 // The look: the night in the purple of Tessera's mark, the morning in its amber. Text stays ink: amber is a fill and an
 // icon only, since it is too light to read on a light card. Words on amber are SCRIM, dark in both looks.
@@ -108,8 +133,10 @@ static lv_obj_t *disc(lv_obj_t *parent, theme::Role fill, int cx, int cy, int si
   return d;
 }
 
+// Its size as set, not as laid out: right after the card opens LVGL has not laid it out yet and says 0.
 static void move_disc(lv_obj_t *d, int cx, int cy) {
-  lv_obj_set_pos(d, cx - lv_obj_get_width(d) / 2, cy - lv_obj_get_height(d) / 2);
+  const int w = lv_obj_get_style_width(d, LV_PART_MAIN), h = lv_obj_get_style_height(d, LV_PART_MAIN);
+  lv_obj_set_pos(d, cx - w / 2, cy - h / 2);
 }
 
 // A label whose line is centred in a box of `w` by `h` at x, y.
@@ -227,9 +254,44 @@ struct Key {
   }
 };
 
-// The time as a large hh:mm with a soft colon (a 12-hour clock as one label: 7:00 AM).
+// A colon as two dots, so it stands in any font: the digits fonts of the screen have no colon (DIGITS) or only some
+// (DIGITS_LARGE, DIGITS_PAGE). `digit_h` is the line of the digits beside it.
+struct Colon {
+  lv_obj_t *dots[2]{};
+  int width = 0;
+  void make(lv_obj_t *parent) {
+    for (lv_obj_t *&d : dots) {
+      d = ui::block(parent, theme::MUTED);
+      lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
+    }
+  }
+  static int width_for(int digit_h) { return std::max(4, digit_h / 9) + std::max(4, digit_h / 7); }
+  // In a box at x, y, `digit_h` high: the dots at a third and two thirds of the digits' height.
+  void place(int x, int y, int digit_h) {
+    const int dot = std::max(4, digit_h / 9);
+    width = width_for(digit_h);
+    const int cx = x + width / 2;
+    const int top = y + digit_h * 32 / 100, bottom = y + digit_h * 78 / 100;
+    placed(dots[0], cx - dot / 2, top - dot / 2, dot, dot);
+    placed(dots[1], cx - dot / 2, bottom - dot / 2, dot, dot);
+  }
+  void show(bool on) {
+    for (lv_obj_t *d : dots) hide(d, !on);
+  }
+  void paint(theme::Role role) {
+    for (lv_obj_t *d : dots) ui::set_fill(d, tessera::Tone::NORMAL, role);
+  }
+};
+
+// Where in a line of Roboto the digits stand: they are 0.731 of the font's size tall, their tops 0.197 of it under the
+// line's top, and a line is 1.172 of the size (the screen's fonts keep the face's own ascent and descent).
+static int digits_top(Font face) { return ui::line_height(face) * 17 / 100; }
+static int digits_height(Font face) { return ui::line_height(face) * 62 / 100; }
+
+// The time as a large hh:mm with a soft colon of two dots (a 12-hour clock as one label: 7:00 AM).
 struct BigTime {
-  lv_obj_t *hours{}, *colon{}, *minutes{};
+  lv_obj_t *hours{}, *minutes{};
+  Colon colon;
   int cx = 0, y = 0, left = -1;   // left >= 0: the time starts there instead of standing round cx
   Font font = Font::VALUE;
   void make(lv_obj_t *parent, Font face, int at_cx, int at_y) {
@@ -237,51 +299,158 @@ struct BigTime {
     cx = at_cx;
     y = at_y;
     hours = ui::label(parent, font, theme::INK);
-    colon = ui::label(parent, font, theme::MUTED);
+    colon.make(parent);
     minutes = ui::label(parent, font, theme::INK);
   }
   int height() const { return ui::line_height(font); }
   void show(const std::string &text, theme::Role ink) {
     const size_t at = text.find(':');
-    const bool split = text.size() == 5 && at == 2 && ui::covers(text, font);
-    const std::string h = split ? text.substr(0, 2) : text, m = split ? text.substr(3) : "";
+    const std::string h = at == std::string::npos ? text : text.substr(0, at), m = at == std::string::npos ? "" : text.substr(at + 1);
     // The digits font has digits and a few signs only: a 12-hour clock's AM steps down to VALUE.
+    const bool split = at != std::string::npos && !h.empty() && ui::covers(h + m, font);
     const Font face = split || ui::covers(text, font) ? font : Font::VALUE;
-    for (lv_obj_t *l : {hours, colon, minutes}) ui::set_font(l, face);
-    const int hw = ui::text_width(h, face), cw = split ? ui::text_width(":", face) + ui::px(4) : 0,
-              mw = split ? ui::text_width(m, face) : 0;
+    ui::set_font(hours, face);
+    ui::set_font(minutes, face);
+    const std::string left_part = split ? h : text, right_part = split ? m : "";
+    const int dh = digits_height(face);
+    const int hw = ui::text_width(left_part, face), cw = split ? Colon::width_for(dh) + ui::px(6) : 0,
+              mw = split ? ui::text_width(right_part, face) : 0;
     const int x = left >= 0 ? left : cx - (hw + cw + mw) / 2, top = y + (height() - ui::line_height(face)) / 2;
     placed(hours, x, top, hw + 2, ui::line_height(face));
-    placed(colon, x + hw, top, cw + 2, ui::line_height(face));
-    lv_obj_set_style_text_align(colon, LV_TEXT_ALIGN_CENTER, 0);
     placed(minutes, x + hw + cw, top, mw + 2, ui::line_height(face));
-    ui::set_text(hours, h);
-    ui::set_text(colon, split ? ":" : "");
-    ui::set_text(minutes, m);
+    const int digits_y = top + digits_top(face);
+    colon.place(x + hw + ui::px(3), digits_y, dh);
+    colon.show(split);
+    ui::set_text(hours, left_part);
+    ui::set_text(minutes, right_part);
     ui::set_color(hours, ink);
     ui::set_color(minutes, ink);
-    ui::set_color(colon, theme::MUTED);
+    colon.paint(theme::MUTED);
   }
 };
 
-// The largest digits font whose "88:88" fits `width` and whose line fits `height`.
+// The largest digits font whose 88:88 fits `width` and whose line fits `height`.
 static Font digits_for(int width, int height) {
-  for (Font f : {Font::DIGITS, Font::VALUE, Font::HEADLINE, Font::TITLE})
-    if (ui::line_height(f) <= height && ui::text_width("88:88", f) <= width) return f;
+  for (Font f : {Font::DIGITS_PAGE, Font::DIGITS_LARGE, Font::DIGITS, Font::VALUE, Font::HEADLINE, Font::TITLE}) {
+    const int w = ui::text_width("8888", f) + Colon::width_for(digits_height(f)) + ui::px(6);
+    if (ui::line_height(f) <= height && w <= width) return f;
+  }
   return Font::BODY;
 }
+
+// ---- Another screen's alarms ----
+// The tile "Alarm of another screen" reads the alarm entities of another screen with this plugin, chosen in its settings
+// (Fill from a device), and sets them through Home Assistant's actions. Nothing rings here: that screen rings.
+// The entity options of that tile, in the order of the ids the plugin keeps for its card.
+static const char *const REMOTE_OPTIONS[AlarmClock::REMOTE_IDS] = {"time_1", "time_2", "on_1",  "on_2", "days_1",
+                                                                   "days_2", "ringing", "next", "stop"};
+enum Remote : uint8_t { R_TIME = 0, R_ON = 2, R_DAYS = 4, R_RINGING = 6, R_NEXT = 7, R_STOP = 8 };
+
+class RemoteAlarms : public Alarms {
+ public:
+  void set_ids(const tessera::Text *ids) {
+    for (int i = 0; i < AlarmClock::REMOTE_IDS; ++i) ids_[i] = roomy::plain(ids[i]);
+  }
+  void set_ids(const std::string *ids) {
+    for (int i = 0; i < AlarmClock::REMOTE_IDS; ++i) ids_[i] = ids[i];
+  }
+  bool chosen() const { return !ids_[R_TIME].empty(); }
+  bool known() const override { return seen_; }
+  bool can_stop() const { return !ids_[R_STOP].empty(); }
+
+  // A tile's data, or its card's: {"entities": {"time_1": {"state": "07:00:00"}, "on_1": {"state": "on"}, ...}}.
+  void take(JsonObjectConst data) {
+    JsonObjectConst entities = data["entities"];
+    if (entities.isNull()) return;
+    for (int a = 0; a < ALARMS; ++a) {
+      const char *time = entities[REMOTE_OPTIONS[R_TIME + a]]["state"] | "";
+      int h, m;
+      if (sscanf(time, "%d:%d", &h, &m) == 2 && h >= 0 && h < 24 && m >= 0 && m < 60) {
+        hour_[a] = h;
+        minute_[a] = m;
+        if (a == 0) seen_ = true;
+      }
+      const char *on = entities[REMOTE_OPTIONS[R_ON + a]]["state"] | "";
+      if (!strcmp(on, "on") || !strcmp(on, "off")) on_[a] = !strcmp(on, "on");
+      JsonVariantConst days = entities[REMOTE_OPTIONS[R_DAYS + a]]["state"];
+      if (days.is<const char *>() && strcmp(days.as<const char *>(), "unavailable") && strcmp(days.as<const char *>(), "unknown"))
+        days_[a] = parse_days(days.as<const char *>());
+    }
+    ringing_ = !strcmp(entities[REMOTE_OPTIONS[R_RINGING]]["state"] | "", "on");
+    next_ = parse_iso(entities[REMOTE_OPTIONS[R_NEXT]]["state"] | "");
+    has_next_ = !entities[REMOTE_OPTIONS[R_NEXT]].isNull();
+  }
+
+  int hour(int a) const override { return hour_[a]; }
+  int minute(int a) const override { return minute_[a]; }
+  bool enabled(int a) const override { return on_[a]; }
+  uint8_t days(int a) const override { return days_[a]; }
+  bool ringing() const override { return ringing_; }
+  // That screen says when it rings next (a snooze counts); without its sensor, worked out from the alarms.
+  uint32_t next_alarm(uint32_t now) const override {
+    if (!has_next_) return Alarms::next_alarm(now);
+    return next_ > now ? next_ : 0;
+  }
+
+  // A change shows at once; Home Assistant's report puts it right a moment later.
+  void set_time(int a, int h, int m) override {
+    hour_[a] = h;
+    minute_[a] = m;
+    char text[12];
+    snprintf(text, sizeof text, "%02d:%02d:00", h, m);
+    JsonDocument fields;
+    fields["time"] = text;
+    send_("time.set_value", ids_[R_TIME + a], fields);
+    next_ = 0;
+    has_next_ = false;
+  }
+  void set_enabled(int a, bool on) override {
+    on_[a] = on;
+    send_(on ? "switch.turn_on" : "switch.turn_off", ids_[R_ON + a], JsonDocument());
+    has_next_ = false;
+  }
+  void set_days(int a, uint8_t d) override {
+    days_[a] = d & EVERY_DAY;
+    JsonDocument fields;
+    fields["value"] = days_text(days_[a]);
+    send_("text.set_value", ids_[R_DAYS + a], fields);
+    has_next_ = false;
+  }
+  void stop() override {
+    ringing_ = false;
+    send_("button.press", ids_[R_STOP], JsonDocument());
+  }
+
+ private:
+  static void send_(const char *service, const std::string &entity, const JsonDocument &fields) {
+    if (entity.empty()) return;
+    tessera::action(service, entity, fields.isNull() ? JsonVariantConst() : fields.as<JsonVariantConst>());
+  }
+  std::string ids_[AlarmClock::REMOTE_IDS];
+  int hour_[ALARMS] = {7, 8}, minute_[ALARMS] = {0, 0};
+  bool on_[ALARMS] = {false, false};
+  uint8_t days_[ALARMS] = {WEEKDAYS, WEEKEND};
+  bool ringing_ = false, seen_ = false, has_next_ = false;
+  uint32_t next_ = 0;
+};
 
 // ---- The tile: a night clock ----
 // The time now, in a ring that fills in the twelve hours before the next alarm, towards the sun at its top. The ring
 // and the icon turn from the night's purple to the morning's amber in the last hour. Under the time: how long there is
 // left to sleep, and the alarm's time. On a small tile the ring stands beside the words; on a large one, and over a
-// whole page, the words stand inside it.
+// whole page, the words stand inside it. The same tile shows another screen's alarms (`remote`).
 class NightTile : public tessera::Tile {
  public:
-  explicit NightTile(AlarmClock *plugin) : plugin_(plugin) {}
+  NightTile(AlarmClock *plugin, bool remote) : plugin_(plugin), remote_(remote) {}
 
   void create(const tessera::TileContext &c) override {
     tile_ = c.tile;
+    if (remote_) {
+      std::string ids[AlarmClock::REMOTE_IDS];
+      for (int i = 0; i < AlarmClock::REMOTE_IDS; ++i) ids[i] = c.options[REMOTE_OPTIONS[i]] | "";
+      other_.set_ids(ids);
+      plugin_->keep_remote(c.tile, ids);
+    }
     const int w = c.width, h = c.height;
     inside_ = c.full || std::min(w, h) >= ui::px(170);
     if (inside_) {
@@ -317,7 +486,6 @@ class NightTile : public tessera::Tile {
       time_.left = x;
       first_ = centred(c.parent, Font::BODY, theme::MARK_PURPLE, x, y + ui::line_height(face), room, line);
       second_ = centred(c.parent, Font::BODY, theme::MUTED, x, y + ui::line_height(face) + line, room, line);
-      left_ = x;
       room_ = room;
       lv_obj_set_style_text_align(first_, LV_TEXT_ALIGN_LEFT, 0);
       lv_obj_set_style_text_align(second_, LV_TEXT_ALIGN_LEFT, 0);
@@ -329,7 +497,14 @@ class NightTile : public tessera::Tile {
     now_ = disc(c.parent, theme::ON_ACCENT, sx, sy, std::max(4, ring_.width));
   }
 
+  void on_state(JsonObjectConst data) override {
+    if (!remote_) return;
+    other_.take(data);
+    on_tick(tessera::epoch());
+  }
+
   void on_tick(uint32_t epoch) override {
+    const Alarms &alarms = source();
     const std::string now_text = epoch ? tessera::clock_text(epoch) : "";
     // The time: in the ring's middle, or at the left of the words beside a small ring.
     time_.show(now_text, theme::INK);
@@ -338,19 +513,24 @@ class NightTile : public tessera::Tile {
     uint32_t icon = ICON_MOON;
     int filled = 0;
     bool sun = false, dot = false;
-    if (plugin_->ringing()) {
+    if (remote_ && !other_.known()) {
+      // Nothing chosen yet, or that screen has not been heard from.
+      first = plugin_->text(other_.chosen() ? "remote_wait" : "remote_choose");
+      if (ui::text_width(first, Font::BODY) > room_) first = plugin_->text(other_.chosen() ? "remote_wait_short" : "remote_choose_short");
+      tint = theme::MUTED;
+    } else if (alarms.ringing()) {
       icon = ICON_RING;
       tint = theme::MARK_AMBER;
       first = plugin_->text("ring_now");
       filled = 360;
       sun = true;
-    } else if (plugin_->snoozed()) {
+    } else if (alarms.snoozed()) {
       icon = ICON_SLEEP;
       tint = theme::MARK_AMBER;
-      first = tessera::fill(plugin_->text("snoozed_until"), "time", tessera::clock_text(plugin_->snooze_until()));
+      first = tessera::fill(plugin_->text("snoozed_until"), "time", tessera::clock_text(alarms.snooze_until()));
       filled = 360;
       sun = true;
-    } else if (const uint32_t at = epoch ? plugin_->next_alarm(epoch) : 0) {
+    } else if (const uint32_t at = epoch ? alarms.next_alarm(epoch) : 0) {
       const uint32_t left = at - epoch;
       sun = true;
       if (left <= LAST_HOUR) {
@@ -385,7 +565,7 @@ class NightTile : public tessera::Tile {
       move_disc(now_, x, y);
     }
     ui::set_text(icon_, ui::icon(icon));
-    ui::set_color(icon_, tint == theme::MUTED ? theme::MUTED : tint);
+    ui::set_color(icon_, tint);
     ui::set_text(first_, first);
     // Words stay readable: purple at night, ink in the morning (amber is too light for words on a light card).
     ui::set_color(first_, tint == theme::MARK_PURPLE ? theme::MARK_PURPLE : tint == theme::MUTED ? theme::MUTED : theme::INK);
@@ -393,11 +573,23 @@ class NightTile : public tessera::Tile {
   }
 
   void on_theme() override { on_tick(tessera::epoch()); }
-  void on_tap() override { tessera::open_card(plugin_->plugin_id(), "alarm", "", tile_); }
+  // A tap opens the card that sets the alarms; on another screen's alarm that rings, it stops it there.
+  void on_tap() override {
+    if (remote_ && other_.ringing() && other_.can_stop()) {
+      other_.stop();
+      on_tick(tessera::epoch());
+      return;
+    }
+    tessera::open_card(plugin_->plugin_id(), "alarm", "", tile_);
+  }
 
  private:
+  const Alarms &source() const { return remote_ ? static_cast<const Alarms &>(other_) : *plugin_; }
+
   AlarmClock *plugin_;
-  int tile_ = -1, left_ = 0, room_ = 0;
+  bool remote_;
+  RemoteAlarms other_;
+  int tile_ = -1, room_ = 0;
   bool inside_ = false;
   Ring ring_;
   BigTime time_;
@@ -405,14 +597,20 @@ class NightTile : public tessera::Tile {
 };
 
 // ---- The card: set the alarms ----
-// From the top: the two alarms as pills; the chosen one's time inside a ring of the day, its sun on the alarm's time
-// and the night before it in purple, with arrows above and below the hours and the minutes; its days as round keys;
-// and a switch that says when it rings. Every tap writes the alarm's entity at once: there is nothing to save.
+// From the top: the two alarms as pills (a tap on the chosen one turns it on or off); the chosen one's time inside a
+// ring of the day, its sun on the alarm's time and the night from now until then in purple. Drag the sun round the ring
+// for the time in steps of five minutes, or tap the arrows above and below the hours and the minutes. Then its days as
+// round keys, and a switch that says when it rings. Every change writes the alarm's entity at once: there is nothing to
+// save. Opened from a tile of another screen's alarms, the card sets that screen's entities through Home Assistant.
 class AlarmCard : public tessera::Card {
  public:
   explicit AlarmCard(AlarmClock *plugin) : plugin_(plugin) {}
 
   void open(const tessera::CardContext &c) override {
+    if (const tessera::Text *ids = plugin_->remote_ids(c.tile)) {
+      remote_ = true;
+      other_.set_ids(ids);
+    }
     const int gap = ui::px(12), small = ui::px(6);
     const int w = std::min(c.width, ui::px(560));
     const int left = (c.width - w) / 2;
@@ -423,41 +621,40 @@ class AlarmCard : public tessera::Card {
 
     // The two alarms: a pill each, a sun and its name on the left, its time on the right.
     const int pill = (w - small) / ALARMS;
+    pad_ = row / 2;
+    icon_w_ = ui::line_height(Font::ICON_SMALL);
     for (int i = 0; i < ALARMS; ++i) {
       Pill &p = pills_[i];
       p.box = {left + i * (pill + small), y, pill, row};
       p.block = placed(ui::block(c.parent, theme::BUTTON), p.box.x, p.box.y, p.box.w, p.box.h);
       lv_obj_set_style_radius(p.block, LV_RADIUS_CIRCLE, 0);
-      const int pad = row / 2;
-      const int icon_h = ui::line_height(Font::ICON_SMALL);
       p.icon = ui::label(p.block, Font::ICON_SMALL, theme::MARK_AMBER);
-      lv_obj_set_pos(p.icon, pad - ui::px(4), (row - icon_h) / 2);
-      lv_obj_set_width(p.icon, icon_h);
+      lv_obj_set_pos(p.icon, pad_ - ui::px(4), (row - icon_w_) / 2);
+      lv_obj_set_width(p.icon, icon_w_);
       ui::set_text(p.icon, ui::icon(ICON_SUN));
       p.name = ui::label(p.block, Font::BODY, theme::INK);
-      lv_obj_set_pos(p.name, pad + icon_h, (row - ui::line_height(Font::BODY)) / 2);
-      lv_obj_set_width(p.name, pill / 2);
-      ui::set_text(p.name, tessera::format(plugin_->text("alarm_n"), i + 1));
+      lv_obj_set_pos(p.name, pad_ + icon_w_, (row - ui::line_height(Font::BODY)) / 2);
       p.time = ui::label(p.block, Font::TITLE, theme::INK);
-      lv_obj_set_pos(p.time, pill / 2, (row - ui::line_height(Font::TITLE)) / 2);
-      lv_obj_set_width(p.time, pill / 2 - pad);
       lv_obj_set_style_text_align(p.time, LV_TEXT_ALIGN_RIGHT, 0);
     }
     y += row + gap;
 
     // The ring of the day, as large as the room under the pills leaves, over the days and the switch.
     const int below = gap + day + gap + row;
-    const int size = std::max(ui::px(120), std::min(w, c.height - y - below));
-    const int thick = std::max(ui::px(6), size / 30);
+    // The sun stands out over the ring's band by one and a quarter of its width: room for that at either side.
+    const int size0 = std::max(ui::px(120), std::min(w, c.height - y - below));
+    const int thick = std::max(ui::px(6), size0 / 30);
+    const int size = std::max(ui::px(120), std::min(w - 3 * thick, c.height - y - below));
     ring_.make(c.parent, left + w / 2, y + size / 2, size, thick, 0);
     const int inner = size - 2 * thick;
+    now_ = disc(c.parent, theme::INK, ring_.cx, y, std::max(4, thick * 2 / 3));
     sun_ = disc(c.parent, theme::MARK_AMBER, ring_.cx, y, thick * 5 / 2);
     // Inside it: arrows, the time, arrows.
     const int arrow = std::max(ui::mm(7), std::min(ui::mm(10), inner / 5));
     const Font face = digits_for(inner * 7 / 10, inner - 2 * arrow - 4 * small);
     const int digit_h = ui::line_height(face);
     const int digit_w = std::max(ui::text_width("88", face) + ui::px(8), ui::mm(14));
-    const int colon_w = ui::text_width(":", face) + 2 * small;
+    const int colon_w = Colon::width_for(digits_height(face)) + 2 * small;
     const int stack = 2 * arrow + digit_h + 2 * small;
     const int top = ring_.cy - stack / 2, middle = top + arrow + small;
     const int x0 = ring_.cx - (2 * digit_w + colon_w) / 2;
@@ -469,12 +666,29 @@ class AlarmCard : public tessera::Card {
       ui::set_text(downs_[i].label, ui::icon(ICON_DOWN));
     }
     hours_ = centred(c.parent, face, theme::INK, x0, middle, digit_w, digit_h);
-    colon_ = centred(c.parent, face, theme::MUTED, x0 + digit_w, middle, colon_w, digit_h);
-    ui::set_text(colon_, ":");
+    colon_.make(c.parent);
+    colon_.place(x0 + digit_w + small, middle + digits_top(face), digits_height(face));
     minutes_ = centred(c.parent, face, theme::INK, x0 + digit_w + colon_w, middle, digit_w, digit_h);
     half_ = centred(c.parent, Font::BODY, theme::MUTED, ring_.cx - inner / 4, middle + digit_h - ui::px(2), inner / 2,
                     ui::line_height(Font::BODY));
     hide(half_, !twelve_);
+    // Over the ring a dial a finger turns: LVGL's arc, unseen, that takes a press on the ring's band only (its middle
+    // lets taps through to the arrows) and keeps its drag. Its value is the time in steps of five minutes.
+    const int band = 3 * thick, dial = size;
+    dial_ = lv_arc_create(c.parent);
+    lv_obj_remove_style_all(dial_);
+    placed(dial_, ring_.cx - dial / 2, ring_.cy - dial / 2, dial, dial);
+    lv_obj_add_flag(dial_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(dial_, LV_OBJ_FLAG_ADV_HITTEST);
+    lv_obj_set_ext_click_area(dial_, std::min(ui::px(10), thick));
+    lv_obj_set_style_arc_width(dial_, band, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(dial_, band, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_opa(dial_, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_arc_opa(dial_, LV_OPA_TRANSP, LV_PART_INDICATOR);
+    lv_arc_set_rotation(dial_, 270);
+    lv_arc_set_bg_angles(dial_, 0, 360);
+    lv_arc_set_range(dial_, 0, STEPS - 1);
+    lv_obj_add_event_cb(dial_, &AlarmCard::dialled, LV_EVENT_ALL, this);
     y += size + gap;
 
     // Its days, Monday first, as round keys.
@@ -498,50 +712,96 @@ class AlarmCard : public tessera::Card {
     paint();
   }
 
+  void on_state(JsonObjectConst data) override {
+    if (!remote_) return;
+    other_.take(data);
+    paint();
+  }
   void on_tick(uint32_t) override { paint(); }
   void on_theme() override { paint(); }
 
   void on_tap() override {
     const tessera::Point p = tessera::tap_point();
     if (p.x < 0) return;
+    Alarms &alarms = source();
     const int a = chosen_;
-    for (int i = 0; i < ALARMS; ++i)
-      if (pills_[i].box.has(p)) chosen_ = i;
-    const int h = plugin_->hour(a), m = plugin_->minute(a);
-    if (ups_[0].box.has(p)) plugin_->set_time(a, (h + 1) % 24, m);
-    else if (downs_[0].box.has(p)) plugin_->set_time(a, (h + 23) % 24, m);
+    // A pill chooses its alarm; a tap on the one already chosen turns it on or off.
+    for (int i = 0; i < ALARMS; ++i) {
+      if (!pills_[i].box.has(p)) continue;
+      if (i == a) alarms.set_enabled(i, !alarms.enabled(i));
+      chosen_ = i;
+      paint();
+      return;
+    }
+    const int h = alarms.hour(a), m = alarms.minute(a);
+    if (ups_[0].box.has(p)) alarms.set_time(a, (h + 1) % 24, m);
+    else if (downs_[0].box.has(p)) alarms.set_time(a, (h + 23) % 24, m);
     // The minutes go in fives: 07:03 goes up to 07:05 and down to 07:00.
-    else if (ups_[1].box.has(p)) plugin_->set_time(a, h, (m - m % 5 + 5) % 60);
-    else if (downs_[1].box.has(p)) plugin_->set_time(a, h, m % 5 ? m - m % 5 : (m + 55) % 60);
+    else if (ups_[1].box.has(p)) alarms.set_time(a, h, (m - m % 5 + 5) % 60);
+    else if (downs_[1].box.has(p)) alarms.set_time(a, h, m % 5 ? m - m % 5 : (m + 55) % 60);
     for (int i = 0; i < 7; ++i)
-      if (days_[i].box.has(p)) plugin_->set_days(a, plugin_->days(a) ^ static_cast<uint8_t>(1 << i));
+      if (days_[i].box.has(p)) alarms.set_days(a, alarms.days(a) ^ static_cast<uint8_t>(1 << i));
     if (power_.has(p)) {
-      if (plugin_->snoozed() && plugin_->ring_alarm() == a) plugin_->stop();
-      else plugin_->set_enabled(a, !plugin_->enabled(a));
+      if (alarms.snoozed() && alarms.ring_alarm() == a) alarms.stop();
+      else alarms.set_enabled(a, !alarms.enabled(a));
     }
     paint();
   }
 
  private:
+  static constexpr int STEPS = 24 * 60 / 5;   // the dial's steps: five minutes each
   struct Pill {
     lv_obj_t *block{}, *icon{}, *name{}, *time{};
     Box box;
   };
 
-  std::string time_of(int a) const {
-    const int h = plugin_->hour(a), m = plugin_->minute(a);
+  Alarms &source() { return remote_ ? static_cast<Alarms &>(other_) : *plugin_; }
+
+  // The dial: while a finger turns it the time follows it, and it is written when the finger lets go.
+  static void dialled(lv_event_t *e) {
+    auto *card = static_cast<AlarmCard *>(lv_event_get_user_data(e));
+    const lv_event_code_t code = lv_event_get_code(e);
+    if (code == LV_EVENT_VALUE_CHANGED) {
+      card->dragging_ = true;
+      card->dragged_ = lv_arc_get_value(card->dial_) * 5;
+      card->paint();
+    } else if ((code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) && card->dragging_) {
+      card->dragging_ = false;
+      card->source().set_time(card->chosen_, card->dragged_ / 60, card->dragged_ % 60);
+      card->paint();
+    }
+  }
+
+  std::string time_of(int h, int m) const {
     char text[16];
     if (twelve_) snprintf(text, sizeof text, "%d:%02d", h % 12 ? h % 12 : 12, m);
     else snprintf(text, sizeof text, "%02d:%02d", h, m);
     return text;
   }
 
+  // A pill's name and time side by side: on a narrow pill the name steps down to its number ("1"), then the time to a
+  // smaller face, so the two never run into each other.
+  void fit_pill(Pill &p, int i, const std::string &time) {
+    const int room = p.box.w - 2 * pad_ - icon_w_, gap = ui::px(8);
+    std::string name = tessera::format(plugin_->text("alarm_n"), i + 1);
+    Font face = Font::TITLE;
+    if (ui::text_width(name, Font::BODY) + gap + ui::text_width(time, face) > room) name = std::to_string(i + 1);
+    if (ui::text_width(name, Font::BODY) + gap + ui::text_width(time, face) > room) face = Font::BODY_LARGE;
+    const int tw = std::min(room, ui::text_width(time, face) + 2);
+    ui::set_font(p.time, face);
+    placed(p.time, p.box.w - pad_ - tw, (p.box.h - ui::line_height(face)) / 2, tw, ui::line_height(face));
+    lv_obj_set_width(p.name, std::max(1, room - tw - gap + ui::px(4)));
+    ui::set_text(p.name, name);
+    ui::set_text(p.time, time);
+  }
+
   void paint() {
+    Alarms &alarms = source();
     const int a = chosen_;
     const uint32_t now = tessera::epoch();
     for (int i = 0; i < ALARMS; ++i) {
       Pill &p = pills_[i];
-      const bool chosen = i == a, on = plugin_->enabled(i);
+      const bool chosen = i == a, on = alarms.enabled(i);
       // The chosen alarm's pill is lit: amber when it is on, a key's grey when it is off; the other has a hairline.
       ui::set_fill(p.block, tessera::Tone::NORMAL, chosen && on ? theme::MARK_AMBER : theme::BUTTON);
       lv_obj_set_style_bg_opa(p.block, chosen ? (on ? LV_OPA_30 : LV_OPA_COVER) : LV_OPA_TRANSP, 0);
@@ -550,10 +810,12 @@ class AlarmCard : public tessera::Card {
       hide(p.icon, !on);
       ui::set_color(p.name, on ? theme::INK : theme::MUTED);
       ui::set_color(p.time, on ? theme::INK : theme::MUTED);
-      ui::set_text(p.time, on ? time_of(i) : plugin_->text("off"));
+      const bool moving = chosen && dragging_;
+      fit_pill(p, i, on || moving ? time_of(moving ? dragged_ / 60 : alarms.hour(i), moving ? dragged_ % 60 : alarms.minute(i))
+                                  : std::string(plugin_->text("off")));
     }
-    const int h = plugin_->hour(a), m = plugin_->minute(a);
-    const bool on = plugin_->enabled(a);
+    const int h = dragging_ ? dragged_ / 60 : alarms.hour(a), m = dragging_ ? dragged_ % 60 : alarms.minute(a);
+    const bool on = alarms.enabled(a);
     char text[8];
     if (twelve_) snprintf(text, sizeof text, "%d", h % 12 ? h % 12 : 12);
     else snprintf(text, sizeof text, "%02d", h);
@@ -561,24 +823,36 @@ class AlarmCard : public tessera::Card {
     snprintf(text, sizeof text, "%02d", m);
     ui::set_text(minutes_, text);
     ui::set_text(half_, twelve_ ? plugin_->text(h < 12 ? "am" : "pm") : "");
-    ui::set_color(hours_, on ? theme::INK : theme::MUTED);
-    ui::set_color(minutes_, on ? theme::INK : theme::MUTED);
-    ui::set_color(colon_, theme::MUTED);
+    ui::set_color(hours_, on || dragging_ ? theme::INK : theme::MUTED);
+    ui::set_color(minutes_, on || dragging_ ? theme::INK : theme::MUTED);
+    colon_.paint(theme::MUTED);
     for (int i = 0; i < 2; ++i) {
       ups_[i].paint(theme::BUTTON, theme::MUTED, false);
       downs_[i].paint(theme::BUTTON, theme::MUTED, false);
       lv_obj_set_style_border_width(ups_[i].block, 0, 0);
       lv_obj_set_style_border_width(downs_[i].block, 0, 0);
     }
-    // The ring of the day: the sun on the alarm's time (midnight at the top), the eight hours before it in purple.
+    // The ring of the day, midnight at the top: the night from now until the alarm in purple, a dot for now, the sun on
+    // the alarm's time. Without a clock yet, the eight hours before it.
     const int at = (h * 60 + m) * 360 / 1440;
-    ring_.span(at - 120, at, on ? theme::MARK_PURPLE : theme::BUTTON);
-    int sx, sy;
-    ring_.point(at, sx, sy);
-    move_disc(sun_, sx, sy);
-    ui::set_fill(sun_, tessera::Tone::NORMAL, on ? theme::MARK_AMBER : theme::BUTTON);
+    int from = at - 120;
+    if (now) {
+      const tessera::LocalTime t = tessera::local_time(now);
+      from = (t.hour * 60 + t.minute) * 360 / 1440;
+    }
+    const int to = at > from ? at : at + 360;
+    ring_.span(from, to, on || dragging_ ? theme::MARK_PURPLE : theme::BUTTON);
+    int x, y;
+    ring_.point(from, x, y);
+    move_disc(now_, x, y);
+    hide(now_, !now);
+    ui::set_fill(now_, tessera::Tone::NORMAL, theme::INK);
+    ring_.point(at, x, y);
+    move_disc(sun_, x, y);
+    ui::set_fill(sun_, tessera::Tone::NORMAL, on || dragging_ ? theme::MARK_AMBER : theme::BUTTON);
+    if (!dragging_ && !lv_obj_has_state(dial_, LV_STATE_PRESSED)) lv_arc_set_value(dial_, (h * 60 + m) / 5);
 
-    const uint8_t days = plugin_->days(a);
+    const uint8_t days = alarms.days(a);
     for (int i = 0; i < 7; ++i) {
       const bool chosen = days & (1 << i);
       days_[i].paint(chosen ? (on ? theme::MARK_AMBER : theme::BUTTON) : theme::BUTTON,
@@ -586,13 +860,14 @@ class AlarmCard : public tessera::Card {
     }
 
     // The switch and its words.
-    const bool asleep = plugin_->snoozed() && plugin_->ring_alarm() == a;
+    const bool asleep = alarms.snoozed() && alarms.ring_alarm() == a;
     ui::set_fill(track_, tessera::Tone::NORMAL, on ? theme::MARK_AMBER : theme::BUTTON);
     lv_obj_set_x(knob_, ui::px(3) + (on ? knob_travel_ : 0));
     std::string words;
-    if (asleep) words = tessera::fill(plugin_->text("stop_snooze"), "time", tessera::clock_text(plugin_->snooze_until()));
+    if (remote_ && !other_.known()) words = plugin_->text(other_.chosen() ? "remote_wait" : "remote_choose");
+    else if (asleep) words = tessera::fill(plugin_->text("stop_snooze"), "time", tessera::clock_text(alarms.snooze_until()));
     else if (!on) words = plugin_->text("off");
-    else if (const uint32_t next = plugin_->next_of(a, now)) words = plugin_->until_words(next, now);
+    else if (const uint32_t next = alarms.next_of(a, now)) words = plugin_->until_words(next, now);
     else words = plugin_->text("on");
     if (on && !days && !asleep) words += plugin_->text("once_suffix");
     ui::set_text(status_, words);
@@ -600,13 +875,15 @@ class AlarmCard : public tessera::Card {
   }
 
   AlarmClock *plugin_;
-  int chosen_ = 0, knob_travel_ = 0;
-  bool twelve_ = false;
+  bool remote_ = false, twelve_ = false, dragging_ = false;
+  RemoteAlarms other_;
+  int chosen_ = 0, knob_travel_ = 0, pad_ = 0, icon_w_ = 0, dragged_ = 0;
   Pill pills_[ALARMS];
   Ring ring_;
+  Colon colon_;
   Key ups_[2], downs_[2], days_[7];
   Box power_;
-  lv_obj_t *sun_{}, *hours_{}, *minutes_{}, *colon_{}, *half_{}, *track_{}, *knob_{}, *status_{};
+  lv_obj_t *sun_{}, *now_{}, *dial_{}, *hours_{}, *minutes_{}, *half_{}, *track_{}, *knob_{}, *status_{};
 };
 
 // ---- The popup: good morning ----
@@ -681,8 +958,29 @@ class RingPopup : public tessera::Popup {
 // ---- The plugin ----
 
 void AlarmClock::setup() {
-  add_tile("alarm", [this]() { return new NightTile(this); });
+  add_tile("alarm", [this]() { return new NightTile(this, false); });
+  add_tile("remote", [this]() { return new NightTile(this, true); });
   add_card("alarm", [this]() { return new AlarmCard(this); });
+}
+
+void AlarmClock::keep_remote(int tile, const std::string ids[REMOTE_IDS]) {
+  if (tile < 0) return;
+  // The tile's own place, else a free one, else the oldest (a layout of more than four such tiles).
+  Remote *slot = nullptr;
+  for (Remote &r : remotes_)
+    if (r.tile == tile) slot = &r;
+  for (Remote &r : remotes_)
+    if (slot == nullptr && r.tile < 0) slot = &r;
+  if (slot == nullptr) slot = &remotes_[tile % REMOTE_TILES];
+  slot->tile = tile;
+  for (int i = 0; i < REMOTE_IDS; ++i) slot->ids[i] = roomy::text(ids[i]);
+}
+
+const tessera::Text *AlarmClock::remote_ids(int tile) const {
+  if (tile < 0) return nullptr;
+  for (const Remote &r : remotes_)
+    if (r.tile == tile) return r.ids;
+  return nullptr;
 }
 
 uint8_t AlarmClock::days(int alarm) const { return parse_days(days_[alarm]->state); }
@@ -772,7 +1070,7 @@ std::string AlarmClock::greeting(uint32_t now) const {
   return text(h >= 5 && h < 12 ? "greet_morning" : h >= 12 && h < 18 ? "greet_afternoon" : h >= 18 ? "greet_evening" : "greet_night");
 }
 
-uint32_t AlarmClock::next_of(int a, uint32_t now) const {
+uint32_t Alarms::next_of(int a, uint32_t now) const {
   if (!now || !enabled(a)) return 0;
   const tessera::LocalTime t = tessera::local_time(now);
   const int today = day_index(t), passed = t.hour * 60 + t.minute;
@@ -786,9 +1084,9 @@ uint32_t AlarmClock::next_of(int a, uint32_t now) const {
   return 0;
 }
 
-uint32_t AlarmClock::next_alarm(uint32_t now) const {
+uint32_t Alarms::next_alarm(uint32_t now) const {
   if (!now) return 0;
-  uint32_t next = snoozed() ? snooze_until_ : 0;
+  uint32_t next = snoozed() ? snooze_until() : 0;
   for (int a = 0; a < ALARMS; ++a) {
     const uint32_t when = next_of(a, now);
     if (when && (!next || when < next)) next = when;
@@ -817,8 +1115,13 @@ void AlarmClock::on_interval(uint32_t now_ms) {
   }
 #ifdef USE_SPEAKER
   const bool sounding = ringing_ && (sound_on_ == nullptr || sound_on_->state);
-  if (sounding && !sounds_.playing()) sounds_.play(sound_);        // the sound ends in a pause: again and again
-  else if (!sounding && sounds_.playing()) sounds_.stop();
+  if (sounding && !sounds_.playing()) {
+    loud_(true);
+    sounds_.play(tone_());                                        // each tone ends in a pause: again and again
+  } else if (!sounding && ringing_ && sounds_.playing()) {
+    sounds_.stop();
+  }
+  if (!ringing_ && raised_ && !sounds_.playing()) loud_(false);
 #endif
   if (!now) return;
   // Once in every minute of the clock: is this an alarm's minute?
@@ -846,6 +1149,30 @@ void AlarmClock::on_interval(uint32_t now_ms) {
   }
   if (!published_) publish_ringing_(ringing_);
 }
+
+#ifdef USE_SPEAKER
+// The tone chosen with the select "Alarm tone"; one that is not built in (Own sound without sounds/own.wav) rings the
+// first.
+const tessera::Sound &AlarmClock::tone_() const {
+  int index = 0;
+  if (tone_select_ != nullptr) {
+    const auto chosen = tone_select_->active_index();
+    if (chosen.has_value()) index = static_cast<int>(*chosen);
+  }
+  if (index < 0 || index >= TONES || tones_[index].length == 0) index = 0;
+  return tones_[index];
+}
+
+// The speaker at the alarm's own volume while it rings, the screen's own after.
+void AlarmClock::loud_(bool on) {
+  if (on && volume_ != nullptr && !std::isnan(volume_->state) && volume_->state > 0) {
+    raised_ = tessera::audio::raise_volume(this, volume_->state / 100.0f);
+  } else if (!on && raised_) {
+    tessera::audio::restore_volume(this);
+    raised_ = false;
+  }
+}
+#endif
 
 void AlarmClock::publish_ringing_(bool on) {
   published_ = true;
@@ -918,6 +1245,34 @@ bool AlarmClock::settings(tessera::SettingsPage &page) {
   if (sound_on_ != nullptr)
     page.toggle(text("set_sound"), [this] { return sound_on_->state; },
                 [this](bool on) { on ? sound_on_->turn_on() : sound_on_->turn_off(); });
+  if (tone_select_ != nullptr) {
+    // Only the tones built in: Own sound when sounds/own.wav was there at the build.
+    static const char *const NAMES[TONES] = {"tone_beeps", "tone_chime", "tone_wood", "tone_gentle", "tone_birds", "tone_own"};
+    std::vector<std::string> names;
+    std::vector<int> which;
+    for (int i = 0; i < TONES; ++i) {
+      if (tones_[i].length == 0) continue;
+      names.emplace_back(text(NAMES[i]));
+      which.push_back(i);
+    }
+    page.choice(text("set_tone"), names,
+                [this, which] {
+                  const auto chosen = tone_select_->active_index();
+                  for (size_t i = 0; i < which.size(); ++i)
+                    if (chosen.has_value() && static_cast<int>(*chosen) == which[i]) return static_cast<int>(i);
+                  return 0;
+                },
+                [this, which](int v) {
+                  if (v < 0 || v >= static_cast<int>(which.size())) return;
+                  auto call = tone_select_->make_call();
+                  call.set_index(which[v]);
+                  call.perform();
+                  if (!ringing_) sounds_.play(tones_[which[v]]);   // hear it once
+                });
+  }
+  if (volume_ != nullptr)
+    page.number(text("set_volume"), 0, 100, 5, "%", [this] { return std::isnan(volume_->state) ? 70 : static_cast<int>(volume_->state); },
+                [this](int v) { auto call = volume_->make_call(); call.set_value(v); call.perform(); });
 #endif
   page.action(text("set_test"), "\U000F009E", [this] { ringing_ ? stop() : ring_now(); }, nullptr,
               [this]() -> std::string { return ringing_ ? text("testing") : ""; })

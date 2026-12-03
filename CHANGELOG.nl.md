@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.0 - 2026-12-04
+- Een nieuwe tegel, **Wekker van een ander scherm**: de nachtklok van een ander scherm met deze plugin (Fill from a
+  device), waarvan de kaart de wekkers van dat scherm via Home Assistant instelt. Een tik terwijl dat scherm afgaat
+  stopt hem.
+- De kaart: sleep de zon over de ring om de tijd in te stellen (per vijf minuten; de pijltjes blijven om precies af te
+  stellen), de ring loopt van nu tot de wekker in plaats van vast acht uur, en een tik op de gekozen pil zet zijn wekker
+  aan of uit.
+- De dubbele punt tussen uren en minuten is twee stippen, zodat hij in elk lettertype staat (op sommige schermen was
+  het een vierkantje).
+- De pillen lopen op een smal scherm niet meer door elkaar: de naam wordt zijn nummer.
+- Vijf wekkergeluiden (Piepjes, Klokjes, Marimba, Zacht, Vogels) en je eigen `sounds/own.wav`, te kiezen met
+  **Alarm tone**; **Alarm volume** laat hem harder afgaan dan het scherm staat en zet het volume daarna terug.
+- De grote nachtklok gebruikt de grote cijfers van de klok.
+- Vraagt Tessera 0.4.111 of later (plugin-API 0.29).
+
 ## 0.3.0 - 2026-11-14
 - De tegel is een nachtklok: de tijd in een ring die volloopt naar de zon van de wekker, hoe lang je nog mag slapen,
   paars 's nachts en amber in het laatste uur. Hij kan een hele pagina vullen.

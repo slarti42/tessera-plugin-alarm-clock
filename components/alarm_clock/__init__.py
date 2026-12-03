@@ -5,17 +5,20 @@ the screen, and Home Assistant reads and sets the same values the card on the gl
 screen's clock, rings, and draws the tile, the card and the popup. register_plugin() takes the id, version, tile memory
 and the screen's texts from the manifest and translations/ beside this folder.
 
-On a screen with a speaker the part parts/sound.yaml hands it over as `speaker`, with its switch `sound_on`: an alarm
-then rings with sounds/alarm.wav, built in by smart_display.sound() and played by the core's sound player.
+On a screen with a speaker the part parts/sound.yaml hands it over as `speaker`, with its switch `sound_on`, the select
+`tone` and the number `volume`: an alarm then rings with the tone chosen, built in by smart_display.sound() and played by
+the core's sound player, raised to its own volume. The tones are WAV files in sounds/ (tools/make_sounds.py makes them);
+a sounds/own.wav of the person's own, when it is there at the build, is the tone "Own sound".
 """
 from pathlib import Path
 
 import esphome.codegen as cg
 import esphome.config_validation as cv
-from esphome.components import binary_sensor, datetime, number, smart_display, speaker, switch, text, text_sensor
+from esphome.components import binary_sensor, datetime, number, select, smart_display, speaker, switch, text, text_sensor
 from esphome.const import CONF_ID
 
 DEPENDENCIES = ["smart_display", "binary_sensor", "datetime", "number", "switch", "text", "text_sensor"]
+AUTO_LOAD = ["select"]
 
 CONF_RINGING = "ringing"
 CONF_NEXT = "next"
@@ -28,15 +31,28 @@ CONF_ENABLED = "enabled"
 CONF_DAYS = "days"
 CONF_SPEAKER = "speaker"
 CONF_SOUND_ON = "sound_on"
-ALARM = Path(__file__).parent / "sounds" / "alarm.wav"
+CONF_TONE = "tone"
+CONF_VOLUME = "volume"
+SOUNDS = Path(__file__).parent / "sounds"
+# The tones in the order of the select's options in parts/sound.yaml. own.wav may be missing: that tone then rings
+# the first.
+TONES = ["alarm.wav", "chime.wav", "wood.wav", "gentle.wav", "birds.wav", "own.wav"]
 
 alarm_clock_ns = cg.esphome_ns.namespace("alarm_clock")
 AlarmClock = alarm_clock_ns.class_("AlarmClock", cg.Component)
 
 
+def tones():
+    """(index, path) of every tone that is there: all but own.wav always."""
+    return [(i, SOUNDS / name) for i, name in enumerate(TONES) if (SOUNDS / name).is_file()]
+
+
 def check_sound(config):
     if CONF_SPEAKER in config:
-        smart_display.read_sound(ALARM)
+        for _, path in tones():
+            rate, channels, samples = smart_display.read_sound(path)
+            if len(samples) > 400 * 1024:
+                raise cv.Invalid(f"{path}: at most 400 kB of sound (about 12 seconds at 16 kHz, mono)")
     return config
 
 
@@ -61,6 +77,8 @@ CONFIG_SCHEMA = cv.All(
             cv.Required(CONF_ALARMS): cv.All(cv.ensure_list(ALARM_SCHEMA), cv.Length(min=2, max=2)),
             cv.Optional(CONF_SPEAKER): cv.use_id(speaker.Speaker),
             cv.Optional(CONF_SOUND_ON): cv.use_id(switch.Switch),
+            cv.Optional(CONF_TONE): cv.use_id(select.Select),
+            cv.Optional(CONF_VOLUME): cv.use_id(number.Number),
         }
     ).extend(cv.COMPONENT_SCHEMA),
     check_sound,
@@ -88,6 +106,11 @@ async def to_code(config):
         )
     if CONF_SPEAKER in config:
         cg.add(var.set_speaker(await cg.get_variable(config[CONF_SPEAKER])))
-        cg.add(var.set_sound(smart_display.sound(config[CONF_ID], "alarm", ALARM)))
+        for index, path in tones():
+            cg.add(var.set_tone(index, smart_display.sound(config[CONF_ID], path.stem, path)))
         if CONF_SOUND_ON in config:
             cg.add(var.set_sound_on(await cg.get_variable(config[CONF_SOUND_ON])))
+        if CONF_TONE in config:
+            cg.add(var.set_tone_select(await cg.get_variable(config[CONF_TONE])))
+        if CONF_VOLUME in config:
+            cg.add(var.set_volume(await cg.get_variable(config[CONF_VOLUME])))
