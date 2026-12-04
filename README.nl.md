@@ -67,7 +67,7 @@ details van de plugin, **Settings**. Dezelfde waarden zijn entiteiten van het sc
 - **Sluimertijd**: 1 tot 30 minuten, standaard 5.
 - **Stopt vanzelf na**: 1 tot 60 minuten, standaard 10.
 - **Wekkergeluid**: afgaan op de eigen speaker van het scherm (hieronder).
-- **Geluid** (Alarm tone): Piepjes, Klokjes, Marimba, Zacht, Vogels, of je eigen geluid (hieronder). Op het scherm
+- **Wekkertoon** (Alarm tone): Piepjes, Klokjes, Marimba, Zacht, Vogels, of je eigen geluid (hieronder). Op het scherm
   speelt een geluid één keer als je het kiest.
 - **Wekkervolume**: hoe hard hij afgaat, 0 tot 100 % op de volumeschaal van het scherm, standaard 70 %. Nooit zachter
   dan het scherm al staat; 0 gaat af op het volume van het scherm zelf. Als de wekker stopt komt het volume van het

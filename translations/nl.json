@@ -91,7 +91,7 @@
     "opt_ringing": "Wekker gaat af",
     "opt_next": "Volgende wekker",
     "opt_stop": "Wekker stoppen",
-    "setting_tone": "Wekkergeluid",
+    "setting_tone": "Wekkertoon",
     "setting_tone_hint": "Eigen geluid: sounds/own.wav in de map van de plugin bij het bouwen.",
     "setting_volume": "Wekkervolume",
     "setting_volume_hint": "Hoe hard hij afgaat; nooit zachter dan het scherm. 0: het volume van het scherm zelf."
