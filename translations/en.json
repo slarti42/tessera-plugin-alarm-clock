@@ -60,7 +60,8 @@
     "tone_wood": "Marimba",
     "tone_gentle": "Gentle",
     "tone_birds": "Birds",
-    "tone_own": "Own sound"
+    "tone_own": "Own sound",
+    "on_day": "{day} {time}"
   },
   "app": {
     "name": "Alarm clock",

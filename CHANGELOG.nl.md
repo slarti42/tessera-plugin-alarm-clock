@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.1 - 2026-12-04
+- De kaart op een liggend scherm dat er te laag voor is (de Guition 4,3-inch in landscape): de ring links, de pillen,
+  de dagen in twee rijen en de schakelaar ernaast, zodat er onderaan niets meer afvalt. Overal past de ring zich nu
+  aan de ruimte van de kaart aan.
+- Tekst onder de schakelaar die niet past wordt kleiner, en anders alleen de dag en de tijd.
+- Een nachtklok van één kolom en twee rijen houdt zijn ring binnen de tegel.
+
 ## 0.4.0 - 2026-12-04
 - Een nieuwe tegel, **Wekker van een ander scherm**: de nachtklok van een ander scherm met deze plugin (Fill from a
   device), waarvan de kaart de wekkers van dat scherm via Home Assistant instelt. Een tik terwijl dat scherm afgaat

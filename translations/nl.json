@@ -60,7 +60,8 @@
     "tone_wood": "Marimba",
     "tone_gentle": "Zacht",
     "tone_birds": "Vogels",
-    "tone_own": "Eigen geluid"
+    "tone_own": "Eigen geluid",
+    "on_day": "{day} {time}"
   },
   "app": {
     "name": "Wekker",

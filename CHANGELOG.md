@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.1 - 2026-12-04
+- The card on a lying screen too low for it (the Guition 4.3-inch in landscape): the ring at the left, the pills, the
+  days in two rows and the switch beside it, so nothing is cut off at the bottom. Everywhere the ring now gives way to
+  the room the card has.
+- Words under the switch that do not fit step down to a smaller face, then to the day and the time alone.
+- A night clock of one column and two rows keeps its ring within the tile.
+
 ## 0.4.0 - 2026-12-04
 - A new tile, **Alarm of another screen**: the night clock of another screen with this plugin (Fill from a device),
   whose card sets that screen's alarms through Home Assistant. A tap while that screen rings stops it.

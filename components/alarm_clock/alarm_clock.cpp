@@ -471,12 +471,16 @@ class NightTile : public tessera::Tile {
       room_ = inner * 9 / 10;
       second_ = centred(c.parent, Font::BODY, theme::MUTED, (w - inner) / 2, y + line, inner, line);
     } else {
-      // A small ring at the left with the icon in it, the words beside.
-      const int thick = std::max(ui::px(5), h / 18);
-      const int size = h - 2 * thick;
+      // A small ring at the left with the icon in it, the words beside: as tall as the tile, but never more than two
+      // fifths of its width (a tall tile of one column).
+      const int across = std::min(h, w * 2 / 5);
+      const int thick = std::max(ui::px(5), across / 18);
+      const int size = across - 2 * thick;
       ring_.make(c.parent, size / 2 + thick, h / 2, size, thick, 0);
-      icon_ = centred(c.parent, Font::ICON, theme::MARK_PURPLE, ring_.cx - size / 2, h / 2 - ui::line_height(Font::ICON) / 2,
-                      size, ui::line_height(Font::ICON));
+      // The icon inside the ring: the large one only where it has room in it.
+      const Font glyph = ui::line_height(Font::ICON) * 10 <= (size - 2 * thick) * 8 ? Font::ICON : Font::ICON_SMALL;
+      icon_ = centred(c.parent, glyph, theme::MARK_PURPLE, ring_.cx - size / 2, h / 2 - ui::line_height(glyph) / 2,
+                      size, ui::line_height(glyph));
       const int x = size + 2 * thick + ui::px(10), room = std::max(1, w - x);
       const int line = ui::line_height(Font::BODY);
       const Font face = digits_for(room, h - 2 * line);
@@ -612,20 +616,56 @@ class AlarmCard : public tessera::Card {
       other_.set_ids(ids);
     }
     const int gap = ui::px(12), small = ui::px(6);
-    const int w = std::min(c.width, ui::px(560));
-    const int left = (c.width - w) / 2;
-    const int row = std::max(1, std::min(ui::mm(11), c.height / 8));
-    const int day = std::max(1, std::min(ui::mm(10), (w - 6 * small) / 7));
     twelve_ = plugin_->twelve_hours();
-    int y = 0;
+    // Standing, or wherever it fits: the pills, the ring under them, the days in a row, the switch. On a lying card too
+    // low for a ring of 4 cm between them: the ring at the left as tall as the card, and beside it the pills, the days
+    // in two rows (Monday to Thursday, Friday to Sunday) and the switch, so nothing has to give way at the bottom.
+    {
+      const int w0 = std::min(c.width, ui::px(560));
+      const int row0 = std::max(1, std::min(ui::mm(11), c.height / 8));
+      const int day0 = std::max(1, std::min(ui::mm(10), (w0 - 6 * small) / 7));
+      const int stacked = c.height - (row0 + gap) - (gap + day0 + gap + row0);
+      wide_ = c.width * 10 >= c.height * 13 && stacked < ui::mm(40);
+    }
+    int side_x, side_w, row, day, size, thick, ring_cx, ring_cy, pills_y, days_y, power_y;
+    if (!wide_) {
+      side_w = std::min(c.width, ui::px(560));
+      side_x = (c.width - side_w) / 2;
+      row = std::max(1, std::min(ui::mm(11), c.height / 8));
+      day = std::max(1, std::min(ui::mm(10), (side_w - 6 * small) / 7));
+      pills_y = 0;
+      const int room = std::max(1, c.height - (row + gap) - (gap + day + gap + row));
+      thick = std::max(ui::px(6), std::min(side_w, room) / 30);
+      // The sun stands out over the ring's band by one and a quarter of its width: room for that at either side.
+      size = std::max(1, std::min(side_w - 3 * thick, room));
+      ring_cx = side_x + side_w / 2;
+      ring_cy = row + gap + size / 2;
+      days_y = row + gap + size + gap;
+      power_y = days_y + day + gap;
+    } else {
+      const int column = std::min(c.height, c.width * 45 / 100);
+      thick = std::max(ui::px(6), column / 30);
+      size = std::max(1, column - 3 * thick);
+      side_w = std::min(c.width - column - 2 * gap, ui::px(520));
+      const int x0 = (c.width - column - 2 * gap - side_w) / 2;
+      ring_cx = x0 + column / 2;
+      ring_cy = c.height / 2;
+      side_x = x0 + column + 2 * gap;
+      row = std::max(1, std::min(ui::mm(11), c.height / 6));
+      day = std::max(1, std::min({ui::mm(10), (side_w - 3 * small) / 4, (c.height - 2 * row - 2 * gap - small) / 2}));
+      const int block = row + gap + 2 * day + small + gap + row;
+      pills_y = std::max(0, (c.height - block) / 2);
+      days_y = pills_y + row + gap;
+      power_y = days_y + 2 * day + small + gap;
+    }
 
     // The two alarms: a pill each, a sun and its name on the left, its time on the right.
-    const int pill = (w - small) / ALARMS;
+    const int pill = (side_w - small) / ALARMS;
     pad_ = row / 2;
     icon_w_ = ui::line_height(Font::ICON_SMALL);
     for (int i = 0; i < ALARMS; ++i) {
       Pill &p = pills_[i];
-      p.box = {left + i * (pill + small), y, pill, row};
+      p.box = {side_x + i * (pill + small), pills_y, pill, row};
       p.block = placed(ui::block(c.parent, theme::BUTTON), p.box.x, p.box.y, p.box.w, p.box.h);
       lv_obj_set_style_radius(p.block, LV_RADIUS_CIRCLE, 0);
       p.icon = ui::label(p.block, Font::ICON_SMALL, theme::MARK_AMBER);
@@ -637,20 +677,14 @@ class AlarmCard : public tessera::Card {
       p.time = ui::label(p.block, Font::TITLE, theme::INK);
       lv_obj_set_style_text_align(p.time, LV_TEXT_ALIGN_RIGHT, 0);
     }
-    y += row + gap;
 
-    // The ring of the day, as large as the room under the pills leaves, over the days and the switch.
-    const int below = gap + day + gap + row;
-    // The sun stands out over the ring's band by one and a quarter of its width: room for that at either side.
-    const int size0 = std::max(ui::px(120), std::min(w, c.height - y - below));
-    const int thick = std::max(ui::px(6), size0 / 30);
-    const int size = std::max(ui::px(120), std::min(w - 3 * thick, c.height - y - below));
-    ring_.make(c.parent, left + w / 2, y + size / 2, size, thick, 0);
+    // The ring of the day.
+    ring_.make(c.parent, ring_cx, ring_cy, size, thick, 0);
     const int inner = size - 2 * thick;
-    now_ = disc(c.parent, theme::INK, ring_.cx, y, std::max(4, thick * 2 / 3));
-    sun_ = disc(c.parent, theme::MARK_AMBER, ring_.cx, y, thick * 5 / 2);
+    now_ = disc(c.parent, theme::INK, ring_.cx, ring_cy - size / 2, std::max(4, thick * 2 / 3));
+    sun_ = disc(c.parent, theme::MARK_AMBER, ring_.cx, ring_cy - size / 2, thick * 5 / 2);
     // Inside it: arrows, the time, arrows.
-    const int arrow = std::max(ui::mm(7), std::min(ui::mm(10), inner / 5));
+    const int arrow = std::max(1, std::min(std::max(ui::mm(7), std::min(ui::mm(10), inner / 5)), inner / 4));
     const Font face = digits_for(inner * 7 / 10, inner - 2 * arrow - 4 * small);
     const int digit_h = ui::line_height(face);
     const int digit_w = std::max(ui::text_width("88", face) + ui::px(8), ui::mm(14));
@@ -689,16 +723,17 @@ class AlarmCard : public tessera::Card {
     lv_arc_set_bg_angles(dial_, 0, 360);
     lv_arc_set_range(dial_, 0, STEPS - 1);
     lv_obj_add_event_cb(dial_, &AlarmCard::dialled, LV_EVENT_ALL, this);
-    y += size + gap;
 
-    // Its days, Monday first, as round keys.
+    // Its days, Monday first, as round keys: in one row, or lying in two.
     for (int i = 0; i < 7; ++i) {
-      days_[i].make(c.parent, {left + i * (w - day) / 6, y, day, day}, Font::BODY);
+      const int x = wide_ ? side_x + (i % 4) * (side_w - day) / 3 : side_x + i * (side_w - day) / 6;
+      const int y = wide_ ? days_y + (i / 4) * (day + small) : days_y;
+      days_[i].make(c.parent, {x, y, day, day}, Font::BODY);
       ui::set_text(days_[i].label, plugin_->text(DAY_KEYS[i]));
     }
-    y += day + gap;
 
     // A switch and when it rings; while it is snoozed, the same row stops it.
+    const int left = side_x, w = side_w, y = power_y;
     power_ = {left, y, w, row};
     const int knob = std::max(ui::px(16), row - 2 * ui::px(10));
     const int track_w = 2 * knob + ui::px(12);
@@ -708,7 +743,8 @@ class AlarmCard : public tessera::Card {
     knob_travel_ = track_w - knob - 2 * ui::px(3);
     status_ = ui::label(c.parent, Font::BODY_LARGE, theme::INK);
     lv_obj_set_pos(status_, left + track_w + gap, y + (row - ui::line_height(Font::BODY_LARGE)) / 2);
-    lv_obj_set_width(status_, std::max(1, w - track_w - gap));
+    status_w_ = std::max(1, w - track_w - gap);
+    lv_obj_set_width(status_, status_w_);
     paint();
   }
 
@@ -870,14 +906,26 @@ class AlarmCard : public tessera::Card {
     else if (const uint32_t next = alarms.next_of(a, now)) words = plugin_->until_words(next, now);
     else words = plugin_->text("on");
     if (on && !days && !asleep) words += plugin_->text("once_suffix");
+    // Words too long for the row: a smaller face, then for a day ahead the day and the time alone ("Mon 16 Nov 07:00").
+    Font face = Font::BODY_LARGE;
+    if (ui::text_width(words, face) > status_w_) face = Font::BODY;
+    if (ui::text_width(words, face) > status_w_ && on && !asleep && !(remote_ && !other_.known())) {
+      if (const uint32_t next = alarms.next_of(a, now)) {
+        if (next - now >= 24 * 3600) {
+          const std::string day = tessera::days_from_today(next) == 1 ? tessera::days_text(1) : tessera::date_text(next);
+          words = tessera::fill(tessera::fill(plugin_->text("on_day"), "day", day).c_str(), "time", tessera::clock_text(next));
+        }
+      }
+    }
+    ui::set_font(status_, face);
     ui::set_text(status_, words);
     ui::set_color(status_, on || asleep ? theme::INK : theme::MUTED);
   }
 
   AlarmClock *plugin_;
-  bool remote_ = false, twelve_ = false, dragging_ = false;
+  bool remote_ = false, twelve_ = false, dragging_ = false, wide_ = false;
   RemoteAlarms other_;
-  int chosen_ = 0, knob_travel_ = 0, pad_ = 0, icon_w_ = 0, dragged_ = 0;
+  int chosen_ = 0, knob_travel_ = 0, pad_ = 0, icon_w_ = 0, dragged_ = 0, status_w_ = 1;
   Pill pills_[ALARMS];
   Ring ring_;
   Colon colon_;
