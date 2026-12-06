@@ -722,6 +722,7 @@ class AlarmCard : public tessera::Card {
     lv_arc_set_rotation(dial_, 270);
     lv_arc_set_bg_angles(dial_, 0, 360);
     lv_arc_set_range(dial_, 0, STEPS - 1);
+    lv_arc_set_change_rate(dial_, 720);
     lv_obj_add_event_cb(dial_, &AlarmCard::dialled, LV_EVENT_ALL, this);
 
     // Its days, Monday first, as round keys: in one row, or lying in two.
