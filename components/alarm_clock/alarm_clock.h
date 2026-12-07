@@ -4,6 +4,7 @@
 
 #include "esphome/core/component.h"
 #include "esphome/core/defines.h"
+#include "esphome/core/preferences.h"
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/components/datetime/time_entity.h"
 #include "esphome/components/number/number.h"
@@ -39,15 +40,15 @@ class Alarms {
   virtual int ring_alarm() const { return -1; }
   virtual uint32_t snooze_until() const { return 0; }
   virtual void stop() = 0;
+  virtual void skip_next() {}
   // When an alarm goes off next (0 when it is off or the clock is not set), and the next of all (a snooze counts).
-  uint32_t next_of(int alarm, uint32_t now) const;
+  virtual uint32_t next_of(int alarm, uint32_t now) const;
   virtual uint32_t next_alarm(uint32_t now) const;
 };
 
-// The plugin: it holds no alarm itself. Each alarm is ESPHome entities of plugin.yaml (a time, a switch, a text of days,
-// a binary sensor that is on while it rings), kept on the screen and shown in Home Assistant, so the card on the glass
-// and an automation set the same thing. The plugin watches the screen's clock, rings, and draws the tile, the card and
-// the popup. What a speaker of Home Assistant plays is Home Assistant's to decide, from the ringing sensors.
+// The plugin: it holds no alarm itself. Each alarm is ESPHome entities of plugin.yaml (a time, a switch and a text of days
+// for each), kept on the screen and shown in Home Assistant. A one-occurrence skip is persisted separately, so a restart
+// does not bring back the occurrence that was skipped.
 class AlarmClock : public Component, public tessera::Plugin, public Alarms {
  public:
   void setup() override;
@@ -84,11 +85,13 @@ class AlarmClock : public Component, public tessera::Plugin, public Alarms {
   // An alarm as its entities say it is now, and a change from the glass.
   int hour(int alarm) const override { return time_[alarm]->hour; }
   int minute(int alarm) const override { return time_[alarm]->minute; }
-  bool enabled(int alarm) const override { return enabled_[alarm]->state; }
+  bool enabled(int alarm) const override;
   uint8_t days(int alarm) const override;
   void set_time(int alarm, int hour, int minute) override;
   void set_enabled(int alarm, bool on) override;
   void set_days(int alarm, uint8_t days) override;
+  uint32_t next_of(int alarm, uint32_t now) const override;
+  void skip_next() override;
 
   bool ringing() const override { return ringing_; }
   bool snoozed() const override { return !ringing_ && snooze_until_ != 0; }
@@ -125,6 +128,13 @@ class AlarmClock : public Component, public tessera::Plugin, public Alarms {
   void quiet_();
   void publish_ringing_(bool on);
   int minutes_(number::Number *n, int fallback) const;
+
+  struct SkippedOccurrence { uint32_t epoch = 0; int32_t alarm = -1; };
+  void load_skip_() const;
+  void save_skip_();
+  mutable bool skip_loaded_ = false;
+  mutable SkippedOccurrence skipped_{};
+  esphome::ESPPreferenceObject skip_preference_;
 
   datetime::TimeEntity *time_[ALARMS]{};
   switch_::Switch *enabled_[ALARMS]{};
