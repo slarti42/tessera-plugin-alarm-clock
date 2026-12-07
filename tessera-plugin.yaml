@@ -8,7 +8,7 @@ version: 0.4.1
 # tile of another screen's alarm (entity options that say what they are for, Fill from a device).
 api: "0.29"
 icon: alarm
-maintainer: woldhek
+maintainer: slarti42
 license: MIT
 stage: beta
 topics: [time, home]
