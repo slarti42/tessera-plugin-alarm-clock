@@ -113,8 +113,7 @@ text_sensor:
     icon: mdi:alarm
     device_class: timestamp
 
-# Keys for Home Assistant: stop or snooze the alarm that rings, or make the screen ring now (a test, or an automation's
-# own reason to wake someone).
+# Keys for Home Assistant: stop, snooze or skip the next alarm, or make the screen ring now.
 button:
   - platform: template
     name: "Stop alarm"
@@ -126,6 +125,11 @@ button:
     icon: mdi:alarm-snooze
     on_press:
       - lambda: id(alarm_clock_plugin).snooze();
+  - platform: template
+    name: "Skip next alarm"
+    icon: mdi:calendar-arrow-right
+    on_press:
+      - lambda: id(alarm_clock_plugin).skip_next();
   - platform: template
     name: "Ring alarm"
     icon: mdi:alarm-bell
