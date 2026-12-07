@@ -754,6 +754,7 @@ class AlarmCard : public tessera::Card {
     other_.take(data);
     paint();
   }
+  //Don't paint if dragging arc
   void on_tick(uint32_t) override {
   if (!dragging_) {
     paint();
@@ -803,44 +804,14 @@ class AlarmCard : public tessera::Card {
   auto *card = static_cast<AlarmCard *>(lv_event_get_user_data(e));
   const lv_event_code_t code = lv_event_get_code(e);
 
-  if (code == LV_EVENT_PRESSING) {
-    lv_indev_t *indev = lv_indev_active();
-
-    if (indev) {
-      lv_point_t p;
-      lv_indev_get_point(indev, &p);
-
-      ESP_LOGW(
-          "alarm_clock",
-          "TOUCH x=%d y=%d arc=%d",
-          p.x,
-          p.y,
-          lv_arc_get_value(card->dial_)
-      );
-    }
-  }
-  
-  if (code == LV_EVENT_PRESSED) {
-    ESP_LOGW("alarm_clock", "DIAL PRESSED");
-  }
-
-  if (code == LV_EVENT_PRESS_LOST) {
-    ESP_LOGW("alarm_clock", "DIAL PRESS LOST");
-  }
-
-  if (code == LV_EVENT_RELEASED) {
-    ESP_LOGW("alarm_clock", "DIAL RELEASED");
-  }
-
   if (code == LV_EVENT_VALUE_CHANGED) {
     const int value = lv_arc_get_value(card->dial_);
 
-    ESP_LOGW("alarm_clock", "ARC VALUE CHANGED: %d", value);
+    //ESP_LOGW("alarm_clock", "ARC VALUE CHANGED: %d", value);
 
     card->dragging_ = true;
     card->dragged_ = value * 5;
-
-    // Keep disabled temporarily to isolate rendering.
+    //Only paint the dial and time in the center when dragging
     card->paint_dial();
   } else if ((code == LV_EVENT_RELEASED ||
               code == LV_EVENT_PRESS_LOST) && card->dragging_) {
@@ -852,7 +823,7 @@ class AlarmCard : public tessera::Card {
         card->dragged_ / 60,
         card->dragged_ % 60
     );
-
+    //Paint everything when dragging done
     card->paint();
     }
   }
@@ -928,7 +899,7 @@ class AlarmCard : public tessera::Card {
     if (!dragging_ && !lv_obj_has_state(dial_, LV_STATE_PRESSED))
       lv_arc_set_value(dial_, (h * 60 + m) / 5);
   }
-
+  //Paint everything
   void paint() {
     Alarms &alarms = source();
     const int a = chosen_;
